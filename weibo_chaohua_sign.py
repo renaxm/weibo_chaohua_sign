@@ -194,23 +194,25 @@ def get_topic_list(params, auth_token=""):
 
     topics = []
     seen = set()
-    for item in data.get("items", []):
-        if item.get("category") != "card":
-            continue
-        d = item.get("data", {})
-        # 超话卡片为 card_type 8
-        if str(d.get("card_type")) != "8":
-            continue
-        title = d.get("title_sub") or d.get("title") or ""
-        # 从 scheme 解析 containerid，例如
-        # sinaweibo://pageinfo?containerid=100808xxxx
-        container_id = None
-        m = re.search(r"containerid=([0-9a-zA-Z_\-]+)", d.get("scheme", ""))
-        if m:
-            container_id = m.group(1)
-        if title and container_id and container_id not in seen:
-            seen.add(container_id)
-            topics.append((container_id, title))
+
+    def walk(node):
+        """递归遍历 items 树，收集 card_type==8 的超话卡片。"""
+        if isinstance(node, dict):
+            if str(node.get("card_type")) == "8":
+                title = node.get("title_sub") or node.get("title") or ""
+                m = re.search(r"containerid=([0-9a-zA-Z_\-]+)",
+                              node.get("scheme", "") or "")
+                container_id = m.group(1) if m else None
+                if title and container_id and container_id not in seen:
+                    seen.add(container_id)
+                    topics.append((container_id, title))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(data.get("items", []))
     return topics
 
 
