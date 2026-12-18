@@ -93,9 +93,13 @@ FOLLOWED_LFID = "232478_-_mine_topic"
 LIST_MAX_PAGES = 10  # 关注列表最多翻页数（防止异常死循环）
 
 # 签到结果状态
-ST_SUCCESS = "success"
-ST_ALREADY = "already"
-ST_FAILED = "failed"
+ST_SUCCESS = "success"      # 本次新签成功
+ST_ALREADY = "already"      # 今日已签过
+ST_FAILED = "failed"        # 失败
+
+# 报告版式
+SEP_LINE = "━" * 22
+ICON = {ST_SUCCESS: "✅", ST_ALREADY: "📌", ST_FAILED: "❌"}
 
 
 # ---------------------------------------------------------------
@@ -261,10 +265,44 @@ def get_topic_list(params, auth_token=""):
 # ---------------------------------------------------------------
 # 签到
 # ---------------------------------------------------------------
+def parse_sign_result(data, title):
+    """
+    解析签到接口响应，返回 (状态, 明细文字, 连签天数)。
+
+    实测的两种响应（切勿用 ext_button.name 判断，新签成功时它同样是「已签」）：
+
+    「本次新签成功」：
+      {"result": 1, "msg": "", "button": {"name": "连签1天"},
+       "ext_button": {"name": "已签"}, "scheme": "...check_int=1..."}
+
+    「今天已签到」：
+      {"errno": 382004, "errcode": 382004, "msg": "今天已签到", "ignore_code": 1}
+      —— 没有 result 字段
+    """
+    result = data.get("result")
+    msg = str(data.get("msg", ""))
+    button_name = (data.get("button") or {}).get("name", "")
+
+    # 今日已签：errcode / errno == 382004，msg 为「今天已签到」
+    if data.get("errcode") == 382004 or data.get("errno") == 382004 or "已签到" in msg:
+        return ST_ALREADY, f"{title} —— 今日已签", 0
+    # 本次新签成功：result == 1，button.name 形如「连签N天」
+    if result == 1:
+        m = re.search(r"连签(\d+)天", button_name or "")
+        if m:
+            days = int(m.group(1))
+            return ST_SUCCESS, f"{title} —— 签到成功（连签{days}天）", days
+        return ST_SUCCESS, f"{title} —— 签到成功", 0
+    # 登录失效（result 为负数）
+    if isinstance(result, int) and result < 0:
+        return ST_FAILED, f"{title} —— 登录失效（gsid 过期，需重新抓包）", 0
+    return ST_FAILED, f"{title} —— 签到失败 result={result} msg={msg}", 0
+
+
 def sign_topic(params, container_id, title, auth_token=""):
     """
     对指定超话签到（官方 Android 版：2/page/button 转发到 active_checkin）。
-    返回 (状态, 结果文字)，状态为 ST_SUCCESS / ST_ALREADY / ST_FAILED。
+    返回 (状态, 明细文字, 连签天数)。
     """
     # 内层真实签到接口参数
     inner_params = {
@@ -291,25 +329,67 @@ def sign_topic(params, container_id, title, auth_token=""):
     }
     url = "https://api.weibo.cn/2/page/button?" + urllib.parse.urlencode(sign_params)
     data = http_get(url, headers=build_headers(params, auth_token))
+    return parse_sign_result(data, title)
 
-    result = data.get("result")
-    msg = str(data.get("msg", ""))
-    button_name = (data.get("button") or {}).get("name", "")
-    ext_name = (data.get("ext_button") or {}).get("name", "")
 
-    # 已签到过：属正常状态，不算失败
-    if "已签" in msg or ext_name == "已签" or button_name == "已签":
-        return ST_ALREADY, f"{title}: 已签到过"
-    # 签到成功：result == 1，且 button.name 形如「连签N天」
-    if result == 1:
-        if button_name.startswith("连签"):
-            return ST_SUCCESS, f"{title}: 签到成功（{button_name}）"
-        return ST_SUCCESS, f"{title}: 签到成功"
-    # 登录失效（result 为负数）
-    if isinstance(result, int) and result < 0:
-        return ST_FAILED, f"{title}: 登录失效（gsid 过期，需重新抓包）"
-    # 其他
-    return ST_FAILED, f"{title}: 签到失败 result={result} msg={msg}"
+# ---------------------------------------------------------------
+# 报告生成（贴吧签到同款 md 版式）
+# ---------------------------------------------------------------
+_MD_SPECIAL = set("\\`*_{}[]()#+-.!|:/<>")
+
+
+def _md(s):
+    """转义 Markdown 特殊字符（下划线、斜杠、方括号、冒号等）"""
+    return "".join("\\" + ch if ch in _MD_SPECIAL else ch for ch in str(s))
+
+
+def build_report(accounts):
+    """
+    生成推送报告。
+
+    accounts: [ {
+        "name": "账号1", "label": "uid: 8495204541",
+        "ok": True/False, "total": N, "success": N, "already": N,
+        "skipped": 0, "failed": N, "max_days": N,
+        "lines": [(状态, 明细文字), ...]
+    } ]
+
+    返回 (通知标题, md 正文, 纯文本正文)
+    """
+    ok_count = sum(1 for a in accounts if a["ok"])
+    total_accounts = len(accounts)
+    mark = "✅" if ok_count == total_accounts else "⚠️"
+    heading = f"{mark} 微博超话签到完成 · {ok_count}/{total_accounts} 账号正常"
+
+    lines = [SEP_LINE]
+    for a in accounts:
+        lines.append(f"👤 {a['name']} （{a['label']}）")
+        lines.append(
+            f"🔔关注 {a['total']} ｜ ✅ 新签 {a['success']} ｜ 📌 已签 {a['already']}"
+            f" ｜ ⏭️ 跳过 {a['skipped']} ｜ ❌ 失败 {a['failed']}"
+        )
+        lines.append(f"🎖️ 最长连签 {str(a['max_days']) + '天' if a['max_days'] else '—'}")
+        if not a["lines"]:
+            lines.append("⏭️ 无超话可签")
+        for i, (status, text) in enumerate(a["lines"], 1):
+            lines.append(f"{ICON.get(status, '❌')} [{i}/{a['total']}] {text}")
+    lines.append(SEP_LINE)
+
+    t_success = sum(a["success"] for a in accounts)
+    t_already = sum(a["already"] for a in accounts)
+    t_skipped = sum(a["skipped"] for a in accounts)
+    t_failed = sum(a["failed"] for a in accounts)
+    t_total = sum(a["total"] for a in accounts)
+    lines.append(
+        f"📊 合计：关注 {t_total} · 新签 {t_success} · 已签 {t_already}"
+        f" · 跳过 {t_skipped} · 失败 {t_failed}"
+    )
+    lines.append(f"🕐 {time.strftime('%Y-%m-%d %H:%M:%S')}")
+
+    plain = "\n".join(lines)
+    # md 版正文首行带 ### 标题，与贴吧签到同款样式；通知标题单独由 push 渠道传入
+    md = "### " + _md(heading) + "\n" + "\n".join(_md(l) for l in lines)
+    return heading, md, plain
 
 
 # ---------------------------------------------------------------
@@ -350,7 +430,8 @@ def push_wecom(webhook, title, content):
 
 
 def push_serverchan(key, title, content):
-    """Server酱（方糖）微信推送，兼容普通 SendKey 与 sctp 开头的新版 Key"""
+    """Server酱（方糖）微信推送，兼容普通 SendKey 与 sctp 开头的新版 Key。
+    desp 支持 Markdown，故传入 md 版正文。"""
     m = re.match(r"^sctp(\d+)t", key)
     if m:
         url = f"https://{m.group(1)}.push.ft07.com/send/{key}.send"
@@ -367,9 +448,9 @@ def push_bark(server, title, content):
 
 
 def push_pushplus(token, title, content):
-    """PushPlus（微信公众号推送）"""
+    """PushPlus（微信公众号推送），markdown 模板渲染报告"""
     resp = http_post_form("https://www.pushplus.plus/send", {
-        "token": token, "title": title, "content": content, "template": "txt",
+        "token": token, "title": title, "content": content, "template": "markdown",
     })
     # PushPlus 成功时 code=200
     if resp and resp.get("code", 200) != 200:
@@ -395,30 +476,30 @@ def push_feishu(webhook, title, content):
         raise RuntimeError(f"飞书返回错误: {resp}")
 
 
-# 推送渠道注册表：(显示名, 主参数环境变量, 推送函数, 额外环境变量参数)
+# 推送渠道注册表：(显示名, 主参数环境变量, 推送函数, 额外环境变量参数, 正文格式 md/text)
 _PUSH_CHANNELS = [
-    ("钉钉", "Ocn__Weibo_Dingtalk__Webhook", push_dingtalk, ("Ocn__Weibo_Dingtalk__Secret",)),
-    ("企业微信", "Ocn__Weibo_Wecom__Webhook", push_wecom, ()),
-    ("Server酱", "Ocn__Weibo_Serverchan__Key", push_serverchan, ()),
-    ("Bark", "Ocn__Weibo_Bark__Server", push_bark, ()),
-    ("PushPlus", "Ocn__Weibo_Pushplus__Token", push_pushplus, ()),
-    ("Qmsg酱", "Ocn__Weibo_Qmsg__Key", push_qmsg, ()),
-    ("飞书", "Ocn__Weibo_Feishu__Webhook", push_feishu, ()),
+    ("钉钉", "Ocn__Weibo_Dingtalk__Webhook", push_dingtalk, ("Ocn__Weibo_Dingtalk__Secret",), "text"),
+    ("企业微信", "Ocn__Weibo_Wecom__Webhook", push_wecom, (), "text"),
+    ("Server酱", "Ocn__Weibo_Serverchan__Key", push_serverchan, (), "md"),
+    ("Bark", "Ocn__Weibo_Bark__Server", push_bark, (), "text"),
+    ("PushPlus", "Ocn__Weibo_Pushplus__Token", push_pushplus, (), "md"),
+    ("Qmsg酱", "Ocn__Weibo_Qmsg__Key", push_qmsg, (), "text"),
+    ("飞书", "Ocn__Weibo_Feishu__Webhook", push_feishu, (), "text"),
 ]
 
 
-def push_notify(title, content):
-    """按配置逐个渠道推送，全部未配置则静默跳过"""
-    title = title.replace("\n", " ")
+def push_notify(title, md_content, plain_content):
+    """按配置逐个渠道推送；md 渠道发 md 版，纯文本渠道发纯文本版"""
     ok_channels = []
 
-    for name, env_key, func, extra_env_keys in _PUSH_CHANNELS:
+    for name, env_key, func, extra_env_keys, fmt in _PUSH_CHANNELS:
         main_value = os.getenv(env_key, "").strip()
         if not main_value:
             continue
         extra_values = [os.getenv(k, "").strip() for k in extra_env_keys]
+        body = md_content if fmt == "md" else plain_content
         try:
-            func(main_value, title, content, *extra_values)
+            func(main_value, title, body, *extra_values)
             ok_channels.append(name)
         except Exception as e:
             log(f"[推送] {name} 失败: {e}")
@@ -456,10 +537,7 @@ def main():
     accounts = [u.strip() for u in raw_urls.split(";") if u.strip()]
     log(f"共检测到 {len(accounts)} 个账号")
 
-    all_lines = []
-    total_success = 0
-    total_failed = 0
-    total_already = 0
+    reports = []
 
     for idx, raw_url in enumerate(accounts, 1):
         log(f"\n========== 开始处理账号 {idx}/{len(accounts)} ==========")
@@ -469,48 +547,48 @@ def main():
             log(f"获取到 {len(topics)} 个关注的超话")
         except Exception as e:
             log(f"账号 {idx} 获取超话列表失败：{e}")
-            all_lines.append(f"账号{idx}: 获取超话列表失败({e})")
-            total_failed += 1
+            reports.append({
+                "name": f"账号{idx}", "label": "Ocn__Weibo_Card__List",
+                "ok": False, "total": 0, "success": 0, "already": 0,
+                "skipped": 0, "failed": 1, "max_days": 0,
+                "lines": [(ST_FAILED, f"获取超话列表失败（{e}）")],
+            })
             continue
 
-        success = 0
-        failed = 0
-        already = 0
+        label = f"uid: {params['uid']}" if params.get("uid") else "Ocn__Weibo_Card__List"
+        counts = {ST_SUCCESS: 0, ST_ALREADY: 0, ST_FAILED: 0}
+        lines = []
+        max_days = 0
+
         for i, (container_id, title) in enumerate(topics, 1):
             try:
-                status, text = sign_topic(params, container_id, title, auth_token)
+                status, text, days = sign_topic(params, container_id, title, auth_token)
             except Exception as e:
-                status, text = ST_FAILED, f"{title}: 请求异常 {e}"
-            if status == ST_SUCCESS:
-                success += 1
-                log(f"  ✅ [{i}/{len(topics)}] {text}")
-            elif status == ST_ALREADY:
-                already += 1
-                log(f"  ⏭ [{i}/{len(topics)}] {text}")
-            else:
-                failed += 1
-                log(f"  ❌ [{i}/{len(topics)}] {text}")
-            all_lines.append(text)
+                status, text, days = ST_FAILED, f"{title} —— 请求异常 {e}", 0
+            counts[status] += 1
+            max_days = max(max_days, days)
+            lines.append((status, text))
+            log(f"  {ICON[status]} [{i}/{len(topics)}] {text}")
             if i < len(topics):
                 time.sleep(random.randint(sleep_min, sleep_max))
 
-        total_success += success
-        total_failed += failed
-        total_already += already
-        log(f"账号 {idx} 完成：成功 {success}，已签过 {already}，失败 {failed}")
+        log(f"账号 {idx} 完成：新签 {counts[ST_SUCCESS]}，已签 {counts[ST_ALREADY]}，失败 {counts[ST_FAILED]}")
+        reports.append({
+            "name": f"账号{idx}", "label": label,
+            "ok": counts[ST_FAILED] == 0,
+            "total": len(topics),
+            "success": counts[ST_SUCCESS], "already": counts[ST_ALREADY],
+            "skipped": 0, "failed": counts[ST_FAILED],
+            "max_days": max_days, "lines": lines,
+        })
 
         # 多账号之间也间隔一下，降低风控概率
         if idx < len(accounts):
             time.sleep(random.randint(sleep_min, sleep_max))
 
-    summary = (
-        f"微博超话签到完成\n"
-        f"账号数：{len(accounts)}\n"
-        f"成功：{total_success}，已签过：{total_already}，失败：{total_failed}\n"
-    )
-    log("\n" + summary)
-    content = summary + "\n明细：\n" + "\n".join(all_lines)
-    push_notify("微博超话签到报告", content)
+    heading, md_body, plain_body = build_report(reports)
+    log("\n" + heading + "\n" + plain_body)
+    push_notify(heading, md_body, plain_body)
 
 
 if __name__ == "__main__":
