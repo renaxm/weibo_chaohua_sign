@@ -14,21 +14,21 @@
 环境变量（青龙面板 → 环境变量 → 新建，自动拆分选「否」）：
 
   核心（必需）：
-  Ocn__Weibo_Cardlist                手机端抓包得到的 cardlist 原始链接，
+  Ocn__Weibo_Cardlist               手机端抓包得到的 cardlist 原始链接，
                                      需包含 aid / gsid / from / s 字段，
                                      多个账号用英文分号 ';' 分隔。
                                      （详见 README 抓包教程）
 
   签到节奏（可选）：
-  Ocn__Weibo_Sign_Sleep__Min         签到之间随机等待的最小秒数，默认 5
-  Ocn__Weibo_Sign_Sleep__Max         签到之间随机等待的最大秒数，默认 12
+  Ocn__Weibo_Sign_Sleep__Min        签到之间随机等待的最小秒数，默认 5
+  Ocn__Weibo_Sign_Sleep__Max        签到之间随机等待的最大秒数，默认 12
                                      建议保持默认，避免过快触发微博反作弊机制。
 
   推送通知（全部可选，不填则不推送）：
-  Ocn__Weibo_Dingtalk__Webhook       钉钉群机器人 webhook 完整地址
-  Ocn__Weibo_Dingtalk__Secret        钉钉机器人加签密钥（机器人选「加签」时必填）
-  Ocn__Weibo_Wecom__Webhook          企业微信群机器人 webhook（完整 URL 或仅 key）
-  Ocn__Weibo_Serverchan__Key         Server酱 SendKey（微信推送）
+  Ocn__Weibo_Dingtalk__Webhook      钉钉群机器人 webhook 完整地址
+  Ocn__Weibo_Dingtalk__Secret       钉钉机器人加签密钥（机器人选「加签」时必填）
+  Ocn__Weibo_Wecom__Webhook         企业微信群机器人 webhook（完整 URL 或仅 key）
+  Ocn__Weibo_Serverchan__Key        Server酱 SendKey（微信推送）
 
 定时任务（青龙面板）：
   命令：task weibo_chaohua_sign.py
