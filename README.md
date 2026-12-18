@@ -18,9 +18,10 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 
 ## 功能
 
-- ✅ 自动获取「关注的超话」列表
+- ✅ 自动获取「我关注的全部超话」列表（走 `232478_-_super_topic_followed` 专属接口，只含已关注，绝不混入推荐超话）
+- ✅ 关注列表自动翻页，关注再多也不漏签
 - ✅ 逐个超话自动签到
-- ✅ 多账号支持（分号分隔）
+- ✅ 多账号支持（分号分隔），账号间也随机间隔
 - ✅ 随机等待，降低触发反作弊的风险
 - ✅ 签到结果推送（钉钉 / 企业微信 / Server酱 / Bark / PushPlus / Qmsg酱 / 飞书，可选）
 - ✅ 零第三方库，仅依赖 Python 标准库
@@ -39,7 +40,9 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 1. 打开微博官方版 App，进入「**我 → 关注的超话**」页面（超话社区）
 2. 启动抓包，然后在该页面**下拉刷新**
 3. 停止抓包，在会话记录中搜索关键词 `flowlist`
-4. 找到以 `https://api.weibo.cn/2/flowlist` 开头的请求（其中 `flowId=231093_-_chaohua`），复制**完整 URL**
+4. 找到以 `https://api.weibo.cn/2/flowlist` 开头的请求（`flowId` 为 `231093_-_chaohua` 或 `232478_-_super_topic_followed` 均可），复制**完整 URL**
+
+> 说明：脚本只从链接中提取 `gsid`/`aid`/`from`/`s`/`uid` 做鉴权，真正拉取「我关注的全部超话」时会自动改走 `232478_-_super_topic_followed` 专属接口（该列表只含已关注超话，不会混入推荐）。
 
 > ⚠️ 注意：
 > - 链接必须包含 `gsid`、`aid`、`from`、`s`、`uid` 字段（脚本靠 `gsid` 保持登录态）。
@@ -167,6 +170,9 @@ A：微博风控，脚本无法绕过；去 App 手动签一次通常可恢复�
 
 **Q：获取到 0 个超话？**
 A：确认已关注超话，且抓包链接来自「关注的超话」页面的刷新请求。
+
+**Q：提示「响应为 br 压缩但环境缺少 brotli 库」？**
+A：极少数情况下微博会返回 br 压缩响应，在青龙面板依赖管理里安装 Python 依赖 `brotli` 即可。
 
 ---
 
