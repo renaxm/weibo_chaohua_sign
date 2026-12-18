@@ -57,6 +57,8 @@ import hmac
 import base64
 import urllib.parse
 import urllib.request
+from collections import Counter
+from dataclasses import dataclass, field
 
 # 解决青龙面板下部分环境无默认编码导致日志乱码的问题
 try:
@@ -100,6 +102,30 @@ ST_FAILED = "failed"        # 失败
 # 报告版式
 SEP_LINE = "━" * 22
 ICON = {ST_SUCCESS: "✅", ST_ALREADY: "📌", ST_FAILED: "❌"}
+
+# 环境变量名
+ENV_CARD_LIST = "Ocn__Weibo_Card__List"
+ENV_AUTH_TOKEN = "Ocn__Weibo_Auth__Token"
+ENV_SLEEP_MIN = "Ocn__Weibo_Sign_Sleep__Min"
+ENV_SLEEP_MAX = "Ocn__Weibo_Sign_Sleep__Max"
+
+
+# ---------------------------------------------------------------
+# 数据类
+# ---------------------------------------------------------------
+@dataclass
+class AccountResult:
+    """单账号签到结果（用于生成推送报告）"""
+    name: str = ""
+    label: str = ""
+    ok: bool = False
+    total: int = 0
+    success: int = 0
+    already: int = 0
+    skipped: int = 0
+    failed: int = 0
+    max_days: int = 0
+    lines: list = field(default_factory=list)
 
 
 # ---------------------------------------------------------------
@@ -347,42 +373,38 @@ def build_report(accounts):
     """
     生成推送报告。
 
-    accounts: [ {
-        "name": "账号1", "label": "uid: 8495204541",
-        "ok": True/False, "total": N, "success": N, "already": N,
-        "skipped": 0, "failed": N, "max_days": N,
-        "lines": [(状态, 明细文字), ...]
-    } ]
+    accounts: [ AccountResult, ... ]
 
     返回 (通知标题, md 正文, 纯文本正文)
     """
-    ok_count = sum(1 for a in accounts if a["ok"])
+    ok_count = sum(1 for a in accounts if a.ok)
     total_accounts = len(accounts)
     mark = "✅" if ok_count == total_accounts else "⚠️"
     heading = f"{mark} 微博超话签到完成 · {ok_count}/{total_accounts} 账号正常"
 
     lines = [SEP_LINE]
     for a in accounts:
-        lines.append(f"👤 {a['name']} （{a['label']}）")
+        lines.append(f"👤 {a.name} （{a.label}）")
         lines.append(
-            f"🔔关注 {a['total']} ｜ ✅ 新签 {a['success']} ｜ 📌 已签 {a['already']}"
-            f" ｜ ⏭️ 跳过 {a['skipped']} ｜ ❌ 失败 {a['failed']}"
+            f"🔔关注 {a.total} ｜ ✅ 新签 {a.success} ｜ 📌 已签 {a.already}"
+            f" ｜ ⏭️ 跳过 {a.skipped} ｜ ❌ 失败 {a.failed}"
         )
-        lines.append(f"🎖️ 最长连签 {str(a['max_days']) + '天' if a['max_days'] else '—'}")
-        if not a["lines"]:
+        lines.append(f"🎖️ 最长连签 {str(a.max_days) + '天' if a.max_days else '—'}")
+        if not a.lines:
             lines.append("⏭️ 无超话可签")
-        for i, (status, text) in enumerate(a["lines"], 1):
-            lines.append(f"{ICON.get(status, '❌')} [{i}/{a['total']}] {text}")
+        for i, (status, text) in enumerate(a.lines, 1):
+            lines.append(f"{ICON.get(status, '❌')} [{i}/{a.total}] {text}")
     lines.append(SEP_LINE)
 
-    t_success = sum(a["success"] for a in accounts)
-    t_already = sum(a["already"] for a in accounts)
-    t_skipped = sum(a["skipped"] for a in accounts)
-    t_failed = sum(a["failed"] for a in accounts)
-    t_total = sum(a["total"] for a in accounts)
+    t = Counter()
+    for a in accounts:
+        t.update({
+            "success": a.success, "already": a.already,
+            "skipped": a.skipped, "failed": a.failed, "total": a.total,
+        })
     lines.append(
-        f"📊 合计：关注 {t_total} · 新签 {t_success} · 已签 {t_already}"
-        f" · 跳过 {t_skipped} · 失败 {t_failed}"
+        f"📊 合计：关注 {t['total']} · 新签 {t['success']} · 已签 {t['already']}"
+        f" · 跳过 {t['skipped']} · 失败 {t['failed']}"
     )
     lines.append(f"🕐 {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
@@ -521,16 +543,65 @@ def _safe_int(value, default):
         return default
 
 
+def _rand_sleep(sleep_min, sleep_max, reason=""):
+    """随机等待，reason 用于日志提示"""
+    seconds = random.randint(sleep_min, sleep_max)
+    if seconds > 0:
+        log(f"  💤 等待 {seconds} 秒{reason}")
+        time.sleep(seconds)
+
+
+def process_account(idx, raw_url, auth_token, sleep_min, sleep_max):
+    """处理单个账号：获取列表 + 逐个签到，返回 AccountResult"""
+    try:
+        params = extract_params(raw_url)
+        topics = get_topic_list(params, auth_token)
+        log(f"获取到 {len(topics)} 个关注的超话")
+    except Exception as e:
+        log(f"账号 {idx} 获取超话列表失败：{e}")
+        return AccountResult(
+            name=f"账号{idx}", label=ENV_CARD_LIST, ok=False, failed=1,
+            lines=[(ST_FAILED, f"获取超话列表失败（{e}）")],
+        )
+
+    label = f"uid: {params['uid']}" if params.get("uid") else ENV_CARD_LIST
+    counts = {ST_SUCCESS: 0, ST_ALREADY: 0, ST_FAILED: 0}
+    lines = []
+    max_days = 0
+
+    for i, (container_id, title) in enumerate(topics, 1):
+        try:
+            status, text, days = sign_topic(params, container_id, title, auth_token)
+        except Exception as e:
+            status, text, days = ST_FAILED, f"{title} —— 请求异常 {e}", 0
+        counts[status] += 1
+        max_days = max(max_days, days)
+        lines.append((status, text))
+        log(f"  {ICON[status]} [{i}/{len(topics)}] {text}")
+        if i < len(topics):
+            _rand_sleep(sleep_min, sleep_max)
+
+    log(f"账号 {idx} 完成：新签 {counts[ST_SUCCESS]}，已签 {counts[ST_ALREADY]}，失败 {counts[ST_FAILED]}")
+    return AccountResult(
+        name=f"账号{idx}", label=label,
+        ok=counts[ST_FAILED] == 0,
+        total=len(topics),
+        success=counts[ST_SUCCESS], already=counts[ST_ALREADY],
+        failed=counts[ST_FAILED],
+        max_days=max_days, lines=lines,
+    )
+
+
 def main():
-    raw_urls = os.getenv("Ocn__Weibo_Card__List", "").strip()
+    raw_urls = os.getenv(ENV_CARD_LIST, "").strip()
     if not raw_urls:
-        log("错误：未配置环境变量 Ocn__Weibo_Card__List，请参考 README 抓包教程。")
+        log(f"错误：未配置环境变量 {ENV_CARD_LIST}，请参考 README 抓包教程。")
         sys.exit(1)
 
-    auth_token = os.getenv("Ocn__Weibo_Auth__Token", "").strip()
+    auth_token = os.getenv(ENV_AUTH_TOKEN, "").strip()
 
-    sleep_min = _safe_int(os.getenv("Ocn__Weibo_Sign_Sleep__Min"), 5)
-    sleep_max = _safe_int(os.getenv("Ocn__Weibo_Sign_Sleep__Max"), 12)
+    sleep_min = _safe_int(os.getenv(ENV_SLEEP_MIN), 5)
+    sleep_max = _safe_int(os.getenv(ENV_SLEEP_MAX), 12)
     if sleep_min > sleep_max:
         sleep_min, sleep_max = sleep_max, sleep_min
 
@@ -541,50 +612,11 @@ def main():
 
     for idx, raw_url in enumerate(accounts, 1):
         log(f"\n========== 开始处理账号 {idx}/{len(accounts)} ==========")
-        try:
-            params = extract_params(raw_url)
-            topics = get_topic_list(params, auth_token)
-            log(f"获取到 {len(topics)} 个关注的超话")
-        except Exception as e:
-            log(f"账号 {idx} 获取超话列表失败：{e}")
-            reports.append({
-                "name": f"账号{idx}", "label": "Ocn__Weibo_Card__List",
-                "ok": False, "total": 0, "success": 0, "already": 0,
-                "skipped": 0, "failed": 1, "max_days": 0,
-                "lines": [(ST_FAILED, f"获取超话列表失败（{e}）")],
-            })
-            continue
-
-        label = f"uid: {params['uid']}" if params.get("uid") else "Ocn__Weibo_Card__List"
-        counts = {ST_SUCCESS: 0, ST_ALREADY: 0, ST_FAILED: 0}
-        lines = []
-        max_days = 0
-
-        for i, (container_id, title) in enumerate(topics, 1):
-            try:
-                status, text, days = sign_topic(params, container_id, title, auth_token)
-            except Exception as e:
-                status, text, days = ST_FAILED, f"{title} —— 请求异常 {e}", 0
-            counts[status] += 1
-            max_days = max(max_days, days)
-            lines.append((status, text))
-            log(f"  {ICON[status]} [{i}/{len(topics)}] {text}")
-            if i < len(topics):
-                time.sleep(random.randint(sleep_min, sleep_max))
-
-        log(f"账号 {idx} 完成：新签 {counts[ST_SUCCESS]}，已签 {counts[ST_ALREADY]}，失败 {counts[ST_FAILED]}")
-        reports.append({
-            "name": f"账号{idx}", "label": label,
-            "ok": counts[ST_FAILED] == 0,
-            "total": len(topics),
-            "success": counts[ST_SUCCESS], "already": counts[ST_ALREADY],
-            "skipped": 0, "failed": counts[ST_FAILED],
-            "max_days": max_days, "lines": lines,
-        })
+        reports.append(process_account(idx, raw_url, auth_token, sleep_min, sleep_max))
 
         # 多账号之间也间隔一下，降低风控概率
         if idx < len(accounts):
-            time.sleep(random.randint(sleep_min, sleep_max))
+            _rand_sleep(sleep_min, sleep_max, "（账号间隔）")
 
     heading, md_body, plain_body = build_report(reports)
     log("\n" + heading + "\n" + plain_body)
