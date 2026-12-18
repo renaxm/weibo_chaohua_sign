@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-微博超话自动签到脚本（青龙面板版）
+微博超话自动签到脚本（青龙面板版 · Android 官方版适配）
 
 功能：
-  1. 根据抓包得到的 cardlist 链接自动获取「关注的超话」列表
+  1. 根据抓包得到的 flowlist 链接自动获取「关注的超话」列表
   2. 逐个超话签到
   3. 支持多账号（用 ';' 分隔多个链接）
   4. 支持签到结果推送（钉钉 / 企业微信 / Server酱 / Bark / PushPlus / Qmsg酱 / 飞书，可选）
@@ -14,15 +14,20 @@
 环境变量（青龙面板 → 环境变量 → 新建，自动拆分选「否」）：
 
   核心（必需）：
-  Ocn__Weibo_Card__List               手机端抓包得到的 cardlist 原始链接，
-                                     需包含 aid / gsid / from / s 字段，
-                                     多个账号用英文分号 ';' 分隔。
-                                     （详见 README 抓包教程）
+  Ocn__Weibo_Card__List               手机端（微博 Android 官方版）抓包得到的
+                                     flowlist 原始链接，需包含 gsid / aid /
+                                     from / s / uid 等字段，多个账号用英文
+                                     分号 ';' 分隔。（详见 README 抓包教程）
 
   签到节奏（可选）：
   Ocn__Weibo_Sign_Sleep__Min        签到之间随机等待的最小秒数，默认 5
   Ocn__Weibo_Sign_Sleep__Max        签到之间随机等待的最大秒数，默认 12
                                      建议保持默认，避免过快触发微博反作弊机制。
+
+  鉴权（可选，默认空）：
+  Ocn__Weibo_Auth__Token            客户端签名头 Authorization 的 WB-SUT 值
+                                    （形如 "_2A25..."）。留空时脚本仅用 gsid 请求，
+                                    多数情况下可正常工作；如遇鉴权失败再填。
 
   推送通知（全部可选，不填则不推送）：
   Ocn__Weibo_Dingtalk__Webhook      钉钉群机器人 webhook 完整地址
@@ -72,7 +77,19 @@ def http_get(url, headers=None, timeout=20):
     """发送 GET 请求并返回解析后的 JSON，失败抛出异常"""
     req = urllib.request.Request(url, headers=headers or {})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw = resp.read()
+        # 微博接口可能返回 gzip/br 压缩，这里主动尝试解压
+        encoding = (resp.headers.get("Content-Encoding") or "").lower()
+        if encoding == "gzip":
+            import gzip
+            raw = gzip.decompress(raw)
+        elif encoding == "br":
+            try:
+                import brotli
+                raw = brotli.decompress(raw)
+            except ImportError:
+                pass
+        return json.loads(raw.decode("utf-8"))
 
 
 def http_post_json(url, payload, timeout=20):
@@ -88,115 +105,177 @@ def http_post_json(url, payload, timeout=20):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def extract_params(cardlist_url):
+# ---------------------------------------------------------------
+# 参数提取
+# ---------------------------------------------------------------
+ANDROID_UA = "BPB00_15_weibo_16.12.2_android"
+
+
+def extract_params(flowlist_url):
     """
-    从抓包得到的 cardlist 原始链接中提取请求参数。
-    微博超话列表接口形如：
-      https://api.weibo.cn/2/cardlist?aid=xxx&gsid=xxx&from=xxx&s=xxx&...
-    这里仅保留 4 个关键字段，避免携带多余参数。
+    从抓包得到的 flowlist 原始链接中提取请求参数。
+    微博超话列表接口（Android 官方版）形如：
+      https://api.weibo.cn/2/flowlist?aid=xxx&gsid=xxx&from=xxx&s=xxx&uid=xxx&...
+    这里保留关键字段，其余固定字段按需补齐。
     """
-    parsed = urllib.parse.urlparse(cardlist_url)
+    parsed = urllib.parse.urlparse(flowlist_url)
     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
 
-    required = ["aid", "gsid", "from", "s"]
+    required = ["gsid", "aid", "from", "s"]
     params = {}
     for key in required:
         values = query.get(key)
         if not values:
             raise ValueError(
-                f"抓包链接缺少必需参数 `{key}`，请确认复制了完整的 cardlist 链接。"
+                f"抓包链接缺少必需参数 `{key}`，请确认复制了完整的 flowlist 链接。"
             )
         params[key] = values[0]
 
-    # 补固定字段（部分接口需要）
-    params["c"] = "iphone"
-    params["wm"] = "3333_2001"
-    params["language"] = "zh_CN"
+    # uid：超话列表请求里有，签到也会用到，尽量保留
+    uid = query.get("uid")
+    params["uid"] = uid[0] if uid else ""
+
+    # 记录原始 UA（若抓包链接里带了 ua，可优先沿用，便于保持一致）
+    ua = query.get("ua")
+    params["_ua"] = ua[0] if ua else ANDROID_UA
+
+    # 固定字段
+    params["c"] = "android"
+    params["wm"] = "44904_0001"
+    params["lang"] = "zh_CN"
     params["skin"] = "default"
-    params["v_p"] = "40"
-    params["from"] = query.get("from", [values[0] if values else "10A9395010"])[0]
+    params["v_p"] = "93"
 
     return params
 
 
-def get_topic_list(params):
+def build_headers(params, auth_token=""):
+    """构造请求头（Android 版尽量贴近真实客户端）"""
+    headers = {
+        "User-Agent": params.get("_ua", ANDROID_UA),
+        "X-Log-Uid": params.get("uid", ""),
+    }
+    if auth_token:
+        headers["Authorization"] = f"WB-SUT {auth_token}"
+    return headers
+
+
+# ---------------------------------------------------------------
+# 获取超话列表
+# ---------------------------------------------------------------
+def get_topic_list(params, auth_token=""):
     """
     获取关注的超话列表。
     返回 [(container_id, title), ...]
     """
-    url = "https://api.weibo.cn/2/cardlist?" + urllib.parse.urlencode(params)
-    headers = {
-        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) "
-                      "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    url_params = {
+        "aid": params["aid"],
+        "gsid": params["gsid"],
+        "from": params["from"],
+        "s": params["s"],
+        "c": "android",
+        "uid": params.get("uid", ""),
+        "flowId": "231093_-_chaohua",
+        "containerid": "231093_-_chaohua",
+        "transType": "cardlist",
+        "count": "20",
+        "pageDataType": "flow",
+        "request_source_type": "flow",
+        "is_container": "1",
+        "trim_level": "1",
+        "wm": "44904_0001",
+        "lang": "zh_CN",
+        "skin": "default",
+        "v_p": "93",
     }
+    url = "https://api.weibo.cn/2/flowlist?" + urllib.parse.urlencode(url_params)
+    headers = build_headers(params, auth_token)
     data = http_get(url, headers=headers)
 
     topics = []
-    cards = data.get("cards", [])
-    for card in cards:
-        card_group = card.get("card_group", [])
-        for item in card_group:
-            if item.get("card_type") in ("11", "8"):
-                title = item.get("title_sub") or item.get("title") or ""
-                container_id = None
-                # 优先从 scheme 中解析，例如
-                # sinaweibo://pageinfo?containerid=100808xxxx-super_index
-                scheme = item.get("scheme", "")
-                m = re.search(r"containerid=([0-9a-zA-Z_\-]+)", scheme)
-                if m:
-                    container_id = m.group(1)
-                if title and container_id:
-                    topics.append((container_id, title))
+    seen = set()
+    items = data.get("items", [])
+    for item in items:
+        if item.get("category") != "card":
+            continue
+        d = item.get("data", {})
+        # 超话卡片为 card_type 8
+        if str(d.get("card_type")) != "8":
+            continue
+        title = d.get("title_sub") or d.get("title") or ""
+        # 从 scheme 解析 containerid，例如
+        # sinaweibo://pageinfo?containerid=100808xxxx
+        container_id = None
+        scheme = d.get("scheme", "")
+        m = re.search(r"containerid=([0-9a-zA-Z_\-]+)", scheme)
+        if m:
+            container_id = m.group(1)
+        if title and container_id and container_id not in seen:
+            seen.add(container_id)
+            topics.append((container_id, title))
     return topics
 
 
-def sign_topic(params, container_id, title):
+# ---------------------------------------------------------------
+# 签到
+# ---------------------------------------------------------------
+def sign_topic(params, container_id, title, auth_token=""):
     """
     对指定超话签到。
+    Android 版签到通过 2/page/button 的 request_url 转发到 active_checkin。
     返回 (成功标志, 结果文字)
     """
+    # 内层真实签到接口参数
+    inner_params = {
+        "in_page": "1",
+        "lfid": "231093_-_chaohua",
+        "moment": "",
+        "moment_date": "",
+        "pageid": container_id,
+        "scene_id": "page_header_checkin",
+        "sg_tab_config": "2",
+        "sg_widget_state": "1",
+    }
+    inner_url = "http://i.chaohua.weibo.com/mobile/shproxy/active_checkin?" + urllib.parse.urlencode(inner_params)
+
     sign_params = {
-        "aid": params.get("aid", ""),
-        "gsid": params.get("gsid", ""),
-        "from": params.get("from", ""),
-        "s": params.get("s", ""),
-        "c": "iphone",
-        "containerid": container_id,
-        "luicode": "10000011",
-        "lfid": "100103type%3D1%26q%3D%E8%B6%85%E8%AF%9D",
-        "wm": "3333_2001",
-        "language": "zh_CN",
+        "request_url": inner_url,
+        "aid": params["aid"],
+        "gsid": params["gsid"],
+        "from": params["from"],
+        "s": params["s"],
+        "c": "android",
+        "lfid": "231093_-_chaohua",
+        "fid": container_id + "_-_recommend",
+        "wm": "44904_0001",
+        "lang": "zh_CN",
         "skin": "default",
-        "v_p": "40",
-        "round": "0",
-        "oriuicode": "10000011",
-        "oriuri": "sinaweibo://pageinfo%3Fcontainerid%3D" + container_id,
+        "v_p": "93",
     }
     url = "https://api.weibo.cn/2/page/button?" + urllib.parse.urlencode(sign_params)
-    headers = {
-        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) "
-                      "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-    }
+    headers = build_headers(params, auth_token)
     data = http_get(url, headers=headers)
 
-    # 常见返回码
-    code = str(data.get("code", ""))
+    result = data.get("result", None)
     msg = data.get("msg", "")
-    result = data.get("result", {})
+    button = data.get("button", {})
+    ext_button = data.get("ext_button", {})
+    button_name = button.get("name", "")
+    ext_name = ext_button.get("name", "")
 
-    if code == "1" or code == "100000":
-        # 签到成功
-        if isinstance(result, dict) and "连续签到" in str(result.get("desc", "")):
-            return True, f"{title}: {result.get('desc', '签到成功')}"
+    # 签到成功：result == 1，且 button.name 形如「连签N天」，ext_button.name 为「已签」
+    if result == 1:
+        if button_name.startswith("连签"):
+            return True, f"{title}: 签到成功（{button_name}）"
         return True, f"{title}: 签到成功"
-    elif code == "100001":
+    # 已签到过
+    if ext_name == "已签" or button_name == "已签":
         return False, f"{title}: 已签到过"
-    elif code == "382004":
-        return False, f"{title}: 签到失败（可能触发验证）"
-    elif code == "-100":
+    # 登录失效
+    if result == -100 or (isinstance(result, int) and result < 0):
         return False, f"{title}: 登录失效（gsid 过期，需重新抓包）"
-    else:
-        return False, f"{title}: 未知返回 code={code} msg={msg}"
+    # 其他
+    return False, f"{title}: 签到失败 result={result} msg={msg}"
 
 
 # ---------------------------------------------------------------
@@ -227,7 +306,6 @@ def push_dingtalk(webhook, secret, title, content):
 
 def push_wecom(webhook, title, content):
     """企业微信群机器人推送"""
-    # 若只填了 key，自动补全域名
     if not webhook.startswith("http"):
         webhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + webhook
     payload = {
@@ -241,7 +319,6 @@ def push_wecom(webhook, title, content):
 
 def push_serverchan(key, title, content):
     """Server酱（方糖）微信推送"""
-    # 兼容 sctp 开头的方糖专属通道
     if key.startswith("sctp"):
         uid, _, _ = key.partition("t")
         url = f"https://{uid}.push.ft07.com/send/{key}.send"
@@ -293,7 +370,7 @@ def push_feishu(webhook, title, content):
 
 def push_notify(title, content):
     """按需推送，全部配置缺失则静默跳过"""
-    title = title.replace("\n", " ")  # 标题压成单行，兼容各渠道
+    title = title.replace("\n", " ")
 
     dingtalk_webhook = os.getenv("Ocn__Weibo_Dingtalk__Webhook", "").strip()
     dingtalk_secret = os.getenv("Ocn__Weibo_Dingtalk__Secret", "").strip()
@@ -365,15 +442,17 @@ def push_notify(title, content):
 # 主流程
 # ---------------------------------------------------------------
 def main():
-    cardlist_urls = os.getenv("Ocn__Weibo_Card__List", "").strip()
-    if not cardlist_urls:
+    flowlist_urls = os.getenv("Ocn__Weibo_Card__List", "").strip()
+    if not flowlist_urls:
         log("错误：未配置环境变量 Ocn__Weibo_Card__List，请参考 README 抓包教程。")
         sys.exit(1)
+
+    auth_token = os.getenv("Ocn__Weibo_Auth__Token", "").strip()
 
     sleep_min = int(os.getenv("Ocn__Weibo_Sign_Sleep__Min", "5") or 5)
     sleep_max = int(os.getenv("Ocn__Weibo_Sign_Sleep__Max", "12") or 12)
 
-    accounts = [u.strip() for u in cardlist_urls.split(";") if u.strip()]
+    accounts = [u.strip() for u in flowlist_urls.split(";") if u.strip()]
     log(f"共检测到 {len(accounts)} 个账号")
 
     all_lines = []
@@ -384,7 +463,7 @@ def main():
         log(f"\n========== 开始处理账号 {idx}/{len(accounts)} ==========")
         try:
             params = extract_params(raw_url)
-            topics = get_topic_list(params)
+            topics = get_topic_list(params, auth_token)
             log(f"获取到 {len(topics)} 个关注的超话")
         except Exception as e:
             log(f"账号 {idx} 获取超话列表失败：{e}")
@@ -396,7 +475,7 @@ def main():
         failed = 0
         for i, (container_id, title) in enumerate(topics, 1):
             try:
-                ok, text = sign_topic(params, container_id, title)
+                ok, text = sign_topic(params, container_id, title, auth_token)
             except Exception as e:
                 ok, text = False, f"{title}: 请求异常 {e}"
             if ok:
@@ -406,7 +485,6 @@ def main():
                 failed += 1
                 log(f"  ❌ [{i}/{len(topics)}] {text}")
             all_lines.append(text)
-            # 随机等待，避免触发反作弊
             if i < len(topics):
                 time.sleep(random.randint(sleep_min, sleep_max))
 
@@ -414,7 +492,6 @@ def main():
         total_failed += failed
         log(f"账号 {idx} 完成：成功 {success}，失败/已签 {failed}")
 
-    # 汇总
     summary = (
         f"微博超话签到完成\n"
         f"账号数：{len(accounts)}\n"

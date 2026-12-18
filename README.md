@@ -27,24 +27,25 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 
 ---
 
-## 一、准备：抓包获取 cardlist 链接
+## 一、准备：抓包获取 flowlist 链接
 
-这是脚本唯一的「钥匙」。需要一部手机 + 抓包工具。
+这是脚本唯一的「钥匙」。需要一部 Android 手机 + 抓包工具。
 
 ### 工具
-- 微博轻享版（原国际版）App
-- 抓包工具（iOS 用 Stream；Android 用 HttpCanary）
+- 微博官方 Android 版 App（脚本按 16.x 版本接口适配）
+- 抓包工具（推荐 ProxyPin，也可用 HttpCanary 等）
 
 ### 步骤
-1. 打开微博轻享版，进入「**关注的超话** → **超话社区**」页面
+1. 打开微博 App，进入「**我 → 关注的超话**」页面（超话社区）
 2. 启动抓包，然后在该页面**下拉刷新**
-3. 停止抓包，在会话记录中搜索关键词 `cardlist`
-4. 找到请求，复制**完整 URL**（以 `https://api.weibo.cn/2/cardlist` 开头，且包含 `aid`、`gsid`、`from`、`s` 字段）
+3. 停止抓包，在会话记录中搜索关键词 `flowlist`
+4. 找到 `https://api.weibo.cn/2/flowlist` 开头的请求（其中 `flowId=231093_-_chaohua`），复制**完整 URL**
 
 > ⚠️ 注意：
-> - 必须先用微博轻享版**手动签到过至少一个超话**，否则会触发「软件版本验证」。
+> - 链接必须包含 `gsid`、`aid`、`from`、`s`、`uid` 字段（脚本靠 `gsid` 保持登录态）。
 > - 链接会过期（通常数月），失效后重新抓包即可。
 > - 多个账号：分别抓包，得到多个链接后用英文分号 `;` 连接。
+> - 可选：若签到遇到鉴权失败，可把抓包请求头里 `Authorization: WB-SUT <值>` 的 `<值>`（形如 `_2A25...`）填入环境变量 `Ocn__Weibo_Auth__Token`。
 
 ---
 
@@ -65,7 +66,8 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 
 | 变量名 | 必填 | 自动拆分 | 值 |
 |---|---|---|---|
-| `Ocn__Weibo_Card__List` | ✅ | 否 | 抓包得到的 cardlist 链接（多账号用 `;` 分隔） |
+| `Ocn__Weibo_Card__List` | ✅ | 否 | 抓包得到的 flowlist 链接（多账号用 `;` 分隔） |
+| `Ocn__Weibo_Auth__Token` | ❌ | 否 | 客户端签名 `Authorization: WB-SUT` 的 token 值（可选，默认空） |
 | `Ocn__Weibo_Sign_Sleep__Min` | ❌ | 否 | 签到间隔最小秒数，默认 5 |
 | `Ocn__Weibo_Sign_Sleep__Max` | ❌ | 否 | 签到间隔最大秒数，默认 12 |
 | `Ocn__Weibo_Dingtalk__Webhook` | ❌ | 否 | 钉钉机器人 webhook 完整地址 |
@@ -155,14 +157,14 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 
 ## 四、常见问题
 
-**Q：日志提示「缺少必需参数 aid/gsid/from/s」？**
+**Q：日志提示「缺少必需参数 gsid/aid/from/s」？**
 A：抓包链接没复制完整，重新抓包并复制整个 URL。
 
 **Q：日志提示「登录失效（gsid 过期）」？**
-A：cardlist 链接过期，重新抓包替换 `Ocn__Weibo_Card__List`。
+A：flowlist 链接过期，重新抓包替换 `Ocn__Weibo_Card__List`。
 
-**Q：提示「签到失败（可能触发验证）」？**
-A：微博风控，脚本无法绕过；去 App 手动签一次通常可恢复。
+**Q：提示「签到失败」？**
+A：微博风控，脚本无法绕过；去 App 手动签一次通常可恢复。若持续失败，可补填 `Ocn__Weibo_Auth__Token`（抓包请求头里的 `WB-SUT` 值）重试。
 
 **Q：获取到 0 个超话？**
 A：确认已关注超话，且抓包链接来自「超话社区」页面的刷新请求。
