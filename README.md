@@ -8,7 +8,7 @@
 - ✅ 逐个超话自动签到
 - ✅ 多账号支持（分号分隔）
 - ✅ 随机等待，降低触发反作弊的风险
-- ✅ 签到结果推送（钉钉 / 企业微信 / Server酱，可选）
+- ✅ 签到结果推送（钉钉 / 企业微信 / Server酱 / Bark / PushPlus / Qmsg酱 / 飞书，可选）
 - ✅ 零第三方库，仅依赖 Python 标准库 + `requests`
 
 ---
@@ -58,6 +58,10 @@
 | `Ocn__Weibo_Dingtalk__Secret` | ❌ | 否 | 钉钉机器人加签密钥（未设加签则留空） |
 | `Ocn__Weibo_Wecom__Webhook` | ❌ | 否 | 企业微信群机器人 webhook（完整 URL 或仅 key） |
 | `Ocn__Weibo_Serverchan__Key` | ❌ | 否 | Server酱 SendKey |
+| `Ocn__Weibo_Bark__Server` | ❌ | 否 | Bark 推送完整地址（含 device_key，iOS） |
+| `Ocn__Weibo_Pushplus__Token` | ❌ | 否 | PushPlus 的 token（微信公众号推送） |
+| `Ocn__Weibo_Qmsg__Key` | ❌ | 否 | Qmsg酱 Key（QQ 推送） |
+| `Ocn__Weibo_Feishu__Webhook` | ❌ | 否 | 飞书群机器人 webhook 完整地址 |
 
 ### 4. 添加定时任务
 - 打开「定时任务」→ 「新建任务」
@@ -82,6 +86,10 @@
 | `Ocn__Weibo_Dingtalk__Secret` | 钉钉 | 加签时必填 | 机器人「加签」的密钥 | `SECxxxxxxxxxxxxxxxx` |
 | `Ocn__Weibo_Wecom__Webhook` | 企业微信 | ✅（用企微时） | 机器人 webhook 完整地址或仅 key | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx` |
 | `Ocn__Weibo_Serverchan__Key` | Server酱 | ✅（用方糖时） | SendKey | `SCTxxxxx` 或 `sctp...` |
+| `Ocn__Weibo_Bark__Server` | Bark | ✅（用 Bark 时） | 完整推送地址（含 device_key） | `https://api.day.app/你的device_key` |
+| `Ocn__Weibo_Pushplus__Token` | PushPlus | ✅（用 PushPlus 时） | token | `xxxxxxxxxxxxxxxx` |
+| `Ocn__Weibo_Qmsg__Key` | Qmsg酱 | ✅（用 Qmsg 时） | Key | `xxxxxxxxxxxx` |
+| `Ocn__Weibo_Feishu__Webhook` | 飞书 | ✅（用飞书时） | 群机器人 webhook 完整地址 | `https://open.feishu.cn/open-apis/bot/v2/hook/xxx` |
 
 ### 0. 如何添加通知变量
 
@@ -108,6 +116,24 @@
 ### Server酱（微信推送）
 1. 打开 [sct.ftqq.com](https://sct.ftqq.com)，微信扫码登录
 2. 获取 SendKey，新建变量 `Ocn__Weibo_Serverchan__Key` 填入（`sctp` 开头的方糖专属通道会自动识别）
+
+### Bark（iOS 推送）
+1. 在 App Store 安装 [Bark](https://apps.apple.com/app/bark-customed-notifications/id1403753865)
+2. 打开 Bark 获取推送地址（形如 `https://api.day.app/你的device_key`）
+3. 新建变量 `Ocn__Weibo_Bark__Server`，值为该完整地址
+
+### PushPlus（微信公众号推送）
+1. 打开 [pushplus.plus](https://www.pushplus.plus)，微信扫码登录
+2. 在「发送消息」页获取你的 token
+3. 新建变量 `Ocn__Weibo_Pushplus__Token`，值为该 token
+
+### Qmsg酱（QQ 推送）
+1. 打开 [qmsg.zendee.cn](https://qmsg.zendee.cn)，QQ 登录
+2. 获取 Key，新建变量 `Ocn__Weibo_Qmsg__Key` 填入
+
+### 飞书群机器人
+1. 飞书群 → 设置 → 群机器人 → 添加机器人 → 自定义机器人
+2. 复制 webhook 地址，新建变量 `Ocn__Weibo_Feishu__Webhook`，值为该完整地址
 
 > 想同时用多个渠道，就分别新建各自的变量即可；一个都不配，脚本会静默跳过推送，不影响签到。
 

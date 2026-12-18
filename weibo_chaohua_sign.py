@@ -6,7 +6,7 @@
   1. 根据抓包得到的 cardlist 链接自动获取「关注的超话」列表
   2. 逐个超话签到
   3. 支持多账号（用 ';' 分隔多个链接）
-  4. 支持签到结果推送（钉钉 / 企业微信 / Server酱，可选）
+  4. 支持签到结果推送（钉钉 / 企业微信 / Server酱 / Bark / PushPlus / Qmsg酱 / 飞书，可选）
 
 依赖：
   pip install requests
@@ -29,6 +29,10 @@
   Ocn__Weibo_Dingtalk__Secret       钉钉机器人加签密钥（机器人选「加签」时必填）
   Ocn__Weibo_Wecom__Webhook         企业微信群机器人 webhook（完整 URL 或仅 key）
   Ocn__Weibo_Serverchan__Key        Server酱 SendKey（微信推送）
+  Ocn__Weibo_Bark__Server           Bark 推送完整地址（含 device_key，iOS）
+  Ocn__Weibo_Pushplus__Token        PushPlus 的 token（微信公众号推送）
+  Ocn__Weibo_Qmsg__Key              Qmsg酱 Key（QQ 推送）
+  Ocn__Weibo_Feishu__Webhook        飞书群机器人 webhook 完整地址
 
 定时任务（青龙面板）：
   命令：task weibo_chaohua_sign.py
@@ -248,6 +252,45 @@ def push_serverchan(key, title, content):
     urllib.request.urlopen(req, timeout=20)
 
 
+def push_bark(server, title, content):
+    """Bark（iOS 推送），server 为完整的 Bark 推送地址（含 device_key）"""
+    url = server.rstrip("/")
+    data = urllib.parse.urlencode({"title": title, "body": content})
+    req = urllib.request.Request(url + "/" + data, method="GET")
+    urllib.request.urlopen(req, timeout=20)
+
+
+def push_pushplus(token, title, content):
+    """PushPlus（微信公众号推送）"""
+    url = "https://www.pushplus.plus/send"
+    data = urllib.parse.urlencode({"token": token, "title": title, "content": content, "template": "txt"}).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def push_qmsg(key, title, content):
+    """Qmsg酱（QQ 推送）"""
+    url = f"https://qmsg.zendee.cn/send/{key}"
+    data = urllib.parse.urlencode({"msg": f"{title}\n{content}"}).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        result = json.loads(resp.read().decode("utf-8"))
+        if not result.get("success", False):
+            raise RuntimeError(f"Qmsg酱返回错误: {result}")
+
+
+def push_feishu(webhook, title, content):
+    """飞书群机器人推送"""
+    payload = {
+        "msg_type": "text",
+        "content": {"text": f"{title}\n{content}"},
+    }
+    resp = http_post_json(webhook, payload)
+    if resp.get("code", 0) not in (0,):
+        raise RuntimeError(f"飞书返回错误: {resp}")
+
+
 def push_notify(title, content):
     """按需推送，全部配置缺失则静默跳过"""
     title = title.replace("\n", " ")  # 标题压成单行，兼容各渠道
@@ -256,6 +299,10 @@ def push_notify(title, content):
     dingtalk_secret = os.getenv("Ocn__Weibo_Dingtalk__Secret", "").strip()
     wecom_webhook = os.getenv("Ocn__Weibo_Wecom__Webhook", "").strip()
     serverchan_key = os.getenv("Ocn__Weibo_Serverchan__Key", "").strip()
+    bark_server = os.getenv("Ocn__Weibo_Bark__Server", "").strip()
+    pushplus_token = os.getenv("Ocn__Weibo_Pushplus__Token", "").strip()
+    qmsg_key = os.getenv("Ocn__Weibo_Qmsg__Key", "").strip()
+    feishu_webhook = os.getenv("Ocn__Weibo_Feishu__Webhook", "").strip()
 
     ok_channels = []
 
@@ -279,6 +326,34 @@ def push_notify(title, content):
             ok_channels.append("Server酱")
         except Exception as e:
             log(f"[推送] Server酱 失败: {e}")
+
+    if bark_server:
+        try:
+            push_bark(bark_server, title, content)
+            ok_channels.append("Bark")
+        except Exception as e:
+            log(f"[推送] Bark 失败: {e}")
+
+    if pushplus_token:
+        try:
+            push_pushplus(pushplus_token, title, content)
+            ok_channels.append("PushPlus")
+        except Exception as e:
+            log(f"[推送] PushPlus 失败: {e}")
+
+    if qmsg_key:
+        try:
+            push_qmsg(qmsg_key, title, content)
+            ok_channels.append("Qmsg酱")
+        except Exception as e:
+            log(f"[推送] Qmsg酱 失败: {e}")
+
+    if feishu_webhook:
+        try:
+            push_feishu(feishu_webhook, title, content)
+            ok_channels.append("飞书")
+        except Exception as e:
+            log(f"[推送] 飞书 失败: {e}")
 
     if ok_channels:
         log(f"[推送] 已通过 {', '.join(ok_channels)} 发送通知")
