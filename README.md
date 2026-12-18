@@ -74,6 +74,15 @@
 
 > 所有通知渠道统一命名规范：`Ocn__Weibo_<渠道>__<参数>`（`Ocn` 与 `Weibo` 之间、以及参数名最后一个词之前用双下划线，其余用单下划线），配了哪个推哪个，互不影响，都不配则静默跳过。
 
+### 通知变量一览表
+
+| 变量名 | 渠道 | 必填 | 填什么 | 值示例 |
+|---|---|---|---|---|
+| `Ocn__Weibo_Dingtalk__Webhook` | 钉钉 | ✅（用钉钉时） | 机器人 webhook 完整地址 | `https://oapi.dingtalk.com/robot/send?access_token=xxx` |
+| `Ocn__Weibo_Dingtalk__Secret` | 钉钉 | 加签时必填 | 机器人「加签」的密钥 | `SECxxxxxxxxxxxxxxxx` |
+| `Ocn__Weibo_Wecom__Webhook` | 企业微信 | ✅（用企微时） | 机器人 webhook 完整地址或仅 key | `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx` |
+| `Ocn__Weibo_Serverchan__Key` | Server酱 | ✅（用方糖时） | SendKey | `SCTxxxxx` 或 `sctp...` |
+
 ### 0. 如何添加通知变量
 
 无论哪个渠道，添加方式都一样，**每个参数单独建一个变量**：
