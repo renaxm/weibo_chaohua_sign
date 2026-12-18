@@ -14,7 +14,7 @@
 环境变量（青龙面板 → 环境变量 → 新建，自动拆分选「否」）：
 
   核心（必需）：
-  Ocn__Weibo_Cardlist               手机端抓包得到的 cardlist 原始链接，
+  Ocn__Weibo_Card__List               手机端抓包得到的 cardlist 原始链接，
                                      需包含 aid / gsid / from / s 字段，
                                      多个账号用英文分号 ';' 分隔。
                                      （详见 README 抓包教程）
@@ -290,9 +290,9 @@ def push_notify(title, content):
 # 主流程
 # ---------------------------------------------------------------
 def main():
-    cardlist_urls = os.getenv("Ocn__Weibo_Cardlist", "").strip()
+    cardlist_urls = os.getenv("Ocn__Weibo_Card__List", "").strip()
     if not cardlist_urls:
-        log("错误：未配置环境变量 Ocn__Weibo_Cardlist，请参考 README 抓包教程。")
+        log("错误：未配置环境变量 Ocn__Weibo_Card__List，请参考 README 抓包教程。")
         sys.exit(1)
 
     sleep_min = int(os.getenv("Ocn__Weibo_Sign_Sleep__Min", "5") or 5)
