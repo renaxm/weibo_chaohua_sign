@@ -1,0 +1,4 @@
+# 微博超话签到
+__pycache__/
+*.pyc
+.DS_Store
