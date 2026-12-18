@@ -3,8 +3,8 @@
 微博超话自动签到脚本（青龙面板版 · 微博官方 Android 版适配）
 
 功能：
-  1. 根据抓包得到的 flowlist 链接自动获取「关注的超话」列表
-  2. 逐个超话签到
+  1. 根据抓包得到的 flowlist 链接自动获取「已关注的超话」列表
+  2. 逐个超话签到（只签已关注，跳过推荐）
   3. 支持多账号（用 ';' 分隔多个链接）
   4. 支持签到结果推送（钉钉 / 企业微信 / Server酱 / Bark / PushPlus / Qmsg酱 / 飞书，可选）
 
@@ -165,7 +165,7 @@ def build_headers(params, auth_token=""):
 # ---------------------------------------------------------------
 def get_topic_list(params, auth_token=""):
     """
-    获取关注的超话列表（官方 Android 版 flowlist 接口）。
+    获取「已关注」的超话列表（官方 Android 版 flowlist 接口）。
     返回 [(container_id, title), ...]
     """
     url_params = {
@@ -196,16 +196,23 @@ def get_topic_list(params, auth_token=""):
     seen = set()
 
     def walk(node):
-        """递归遍历 items 树，收集 card_type==8 的超话卡片。"""
+        """递归遍历 items 树，收集「已关注」的超话卡片（card_type==8 且 followed==1）。
+
+        注意：flowlist 会同时返回「已关注」和「推荐关注」两类超话卡片，
+        推荐卡片 followed==0（且 buttons 里有 type=follow 的关注按钮），
+        必须用 followed==1 过滤，否则会误签未关注的超话（等于变相关注）。
+        """
         if isinstance(node, dict):
             if str(node.get("card_type")) == "8":
-                title = node.get("title_sub") or node.get("title") or ""
-                m = re.search(r"containerid=([0-9a-zA-Z_\-]+)",
-                              node.get("scheme", "") or "")
-                container_id = m.group(1) if m else None
-                if title and container_id and container_id not in seen:
-                    seen.add(container_id)
-                    topics.append((container_id, title))
+                # 只处理已关注的超话，跳过推荐（followed != 1）
+                if node.get("followed") == 1:
+                    title = node.get("title_sub") or node.get("title") or ""
+                    m = re.search(r"containerid=([0-9a-zA-Z_\-]+)",
+                                  node.get("scheme", "") or "")
+                    container_id = m.group(1) if m else None
+                    if title and container_id and container_id not in seen:
+                        seen.add(container_id)
+                        topics.append((container_id, title))
             for v in node.values():
                 walk(v)
         elif isinstance(node, list):
@@ -262,14 +269,14 @@ def sign_topic(params, container_id, title, auth_token=""):
     button_name = button.get("name", "")
     ext_name = ext_button.get("name", "")
 
-    # 签到成功：result == 1，且 button.name 形如「连签N天」，ext_button.name 为「已签」
+    # 已签到过：msg 含「已签」等，属正常状态，不算失败
+    if "已签" in str(msg) or ext_name == "已签" or button_name == "已签":
+        return False, f"{title}: 已签到过"
+    # 签到成功：result == 1，且 button.name 形如「连签N天」
     if result == 1:
         if button_name.startswith("连签"):
             return True, f"{title}: 签到成功（{button_name}）"
         return True, f"{title}: 签到成功"
-    # 已签到过
-    if ext_name == "已签" or button_name == "已签":
-        return False, f"{title}: 已签到过"
     # 登录失效
     if result == -100 or (isinstance(result, int) and result < 0):
         return False, f"{title}: 登录失效（gsid 过期，需重新抓包）"
@@ -457,6 +464,7 @@ def main():
     all_lines = []
     total_success = 0
     total_failed = 0
+    total_already = 0
 
     for idx, raw_url in enumerate(accounts, 1):
         log(f"\n========== 开始处理账号 {idx}/{len(accounts)} ==========")
@@ -472,6 +480,7 @@ def main():
 
         success = 0
         failed = 0
+        already = 0
         for i, (container_id, title) in enumerate(topics, 1):
             try:
                 ok, text = sign_topic(params, container_id, title, auth_token)
@@ -480,6 +489,9 @@ def main():
             if ok:
                 success += 1
                 log(f"  ✅ [{i}/{len(topics)}] {text}")
+            elif "已签到过" in text:
+                already += 1
+                log(f"  ⏭ [{i}/{len(topics)}] {text}")
             else:
                 failed += 1
                 log(f"  ❌ [{i}/{len(topics)}] {text}")
@@ -489,12 +501,13 @@ def main():
 
         total_success += success
         total_failed += failed
-        log(f"账号 {idx} 完成：成功 {success}，失败/已签 {failed}")
+        total_already += already
+        log(f"账号 {idx} 完成：成功 {success}，已签过 {already}，失败 {failed}")
 
     summary = (
         f"微博超话签到完成\n"
         f"账号数：{len(accounts)}\n"
-        f"成功：{total_success}，失败/已签：{total_failed}\n"
+        f"成功：{total_success}，已签过：{total_already}，失败：{total_failed}\n"
     )
     log("\n" + summary)
     content = summary + "\n明细：\n" + "\n".join(all_lines)
