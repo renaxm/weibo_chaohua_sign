@@ -6,6 +6,20 @@
 | --- | --- | --- | --- | --- |
 | 青龙面板订阅 | Python 3 | 零第三方库 | 多账号串行 | 7 种 webhook |
 
+## 📑 目录
+
+- [一键订阅（推荐）](#subscribe)
+- [功能](#features)
+- [准备：抓包获取 flowlist 链接](#prepare)
+- [青龙面板部署](#deploy)
+- [推送通知（可选）](#notify)
+- [常见问题](#faq)
+- [免责声明](#disclaimer)
+
+---
+
+<a id="subscribe"></a>
+
 ## 🚀 一键订阅（推荐）
 
 青龙面板 → 「订阅管理」→ 「新建订阅」→ 粘贴：
@@ -21,6 +35,8 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 > [!NOTE]
 > 手动部署方式见下方「青龙面板部署」。
 
+<a id="features"></a>
+
 ## ✨ 功能
 
 - ✅ 自动获取「我关注的全部超话」列表（走 `232478_-_super_topic_followed` 专属接口，只含已关注，绝不混入推荐超话）
@@ -33,7 +49,7 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 - ✅ 严格区分「新签」与「今日已签」，不再混淆
 - ✅ 零第三方库，仅依赖 Python 标准库
 
----
+<a id="prepare"></a>
 
 ## 🔑 准备：抓包获取 flowlist 链接
 
@@ -60,7 +76,7 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 > - 多个账号：分别抓包，得到多个链接后用英文分号 `;` 连接。
 > - 若签到遇到鉴权失败，可把抓包请求头里 `Authorization: WB-SUT <值>` 的 `<值>`（形如 `_2A25...`）填入环境变量 `Ocn__Weibo_Auth__Token`。
 
----
+<a id="deploy"></a>
 
 ## 📦 青龙面板部署
 
@@ -105,14 +121,14 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 - 在任务列表找到刚建的任务，点「运行」按钮
 - 查看日志，确认能否正常获取超话列表并签到
 
----
+<a id="notify"></a>
 
 ## 🔔 推送通知（可选）
 
 > [!NOTE]
 > 所有通知渠道统一命名规范：`Ocn__Weibo_<渠道>__<参数>`（`Ocn` 与 `Weibo` 之间、以及参数名最后一个词之前用双下划线，其余用单下划线），配了哪个推哪个，互不影响，都不配则静默跳过。
 
-### 通知效果示例
+### 📊 通知效果示例
 
 推送报告采用与贴吧签到脚本一致的 Markdown 版式：
 
@@ -206,27 +222,35 @@ ql repo https://github.com/renaxm/weibo_chaohua_sign.git "" "README.md" "" "main
 
 ---
 
+<a id="faq"></a>
+
 ## ❓ 常见问题
 
 **Q：日志提示「缺少必需参数 gsid/aid/from/s」？**
+
 A：抓包链接没复制完整，重新抓包并复制整个 URL。
 
 **Q：日志提示「登录失效（gsid 过期）」？**
+
 A：抓包链接过期，重新抓包替换 `Ocn__Weibo_Card__List`。
 
 **Q：提示「签到失败」？**
+
 A：微博风控，脚本无法绕过；去 App 手动签一次通常可恢复。若持续失败，可补填 `Ocn__Weibo_Auth__Token`（抓包请求头里的 `WB-SUT` 值）重试。
 
 **Q：获取到 0 个超话？**
+
 A：确认已关注超话，且抓包链接来自「关注的超话」页面的刷新请求。
 
 **Q：提示「响应为 br 压缩但环境缺少 brotli 库」？**
+
 A：极少数情况下微博会返回 br 压缩响应，在青龙面板依赖管理里安装 Python 依赖 `brotli` 即可。
 
 **Q：新签和已签会不会统计反？**
+
 A：不会。接口在「今天已签到」时返回 `errcode=382004` / `msg=今天已签到`，在「本次签到成功」时返回 `result=1` 且 `button.name=连签N天`，脚本按这两个明确字段区分。注意 `ext_button.name` 在新签成功时同样是「已签」，不能拿它判断状态（旧版 bug 即源于此）。
 
----
+<a id="disclaimer"></a>
 
 ## ⚖️ 免责声明
 
